@@ -1,0 +1,107 @@
+-- ============================================================
+-- NEXUS HUB | MEGA LOADER (v4.3 | + VAST SURVIVAL)
+-- ============================================================
+
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+getgenv().WindUI = WindUI 
+
+local Players = game:GetService("Players")
+
+local Window = WindUI:CreateWindow({
+    Title = "NEXUS HUB | MEGA LOADER",
+    Author = "v4.3 | Settings",
+    Folder = "NexusMain",
+    Theme = "Dark",
+    Size = UDim2.fromOffset(350, 450),
+})
+Window:SetToggleKey(Enum.KeyCode.RightShift)
+
+-- Функция загрузки (с автоскрытием)
+local function LoadScript(url, name)
+    pcall(function() Window:SetVisible(false) end)
+    WindUI:Notify({ Title = "Загрузка", Content = "Загружаем " .. name .. "...", Duration = 2 })
+    task.spawn(function()
+        local success, err = pcall(function()
+            loadstring(game:HttpGet(url))()
+        end)
+        if not success then
+            pcall(function() Window:SetVisible(true) end)
+            WindUI:Notify({ Title = "Ошибка", Content = "Скрипт " .. name .. " не загрузился.", Duration = 5 })
+            warn("[MEGA LOADER] Ошибка в скрипте " .. name .. ": " .. tostring(err))
+        end
+    end)
+end
+
+-- СПИСОК ИГР
+local Games = {
+    ["Распад"] = "https://raw.githubusercontent.com/a87409359-stack/-/refs/heads/main/PCB1",
+    ["Degrade"] = "https://raw.githubusercontent.com/a87409359-stack/-/refs/heads/main/D2",
+    ["Fust"] = "https://raw.githubusercontent.com/d500200100-tech/my-code/refs/heads/main/FUST1",
+    ["Rusty"] = "https://raw.githubusercontent.com/d500200100-tech/my-code/refs/heads/main/RUSTY1",
+    ["Project Delta"] = "https://raw.githubusercontent.com/d500200100-tech/my-code/refs/heads/main/DELTA2.0",
+    ["Vast Survival"] = "https://raw.githubusercontent.com/a87409359-stack/-/refs/heads/main/VAST" -- НОВАЯ ИГРА
+}
+
+-- === ВКЛАДКА ГЛАВНАЯ ===
+local MainTab = Window:Tab({ Title = "Главная", Icon = "home" })
+
+MainTab:Button({ Title = "🔥 Распад (RUST)", Callback = function() LoadScript(Games["Распад"], "Распад") end })
+MainTab:Button({ Title = "💀 Degrade", Callback = function() LoadScript(Games["Degrade"], "Degrade") end })
+MainTab:Button({ Title = "⛏️ Fust Survival", Callback = function() LoadScript(Games["Fust"], "Fust") end })
+MainTab:Button({ Title = "🔫 Ржавый (Rusty)", Callback = function() LoadScript(Games["Rusty"], "Rusty") end })
+MainTab:Button({ Title = "🎯 Project Delta", Callback = function() LoadScript(Games["Project Delta"], "Project Delta") end })
+-- НОВАЯ КНОПКА
+MainTab:Button({ Title = "🌲 Vast Survival (Test)", Callback = function() LoadScript(Games["Vast Survival"], "Vast Survival") end })
+
+-- === ВКЛАДКА НАСТРОЙКИ ===
+local SettingsTab = Window:Tab({ Title = "Настройки", Icon = "settings" })
+
+SettingsTab:Paragraph({ Title = "Инфо", Content = "Игроков в лобби: " .. #Players:GetPlayers() .. " / " .. Players.MaxPlayers })
+
+SettingsTab:Slider({ 
+    Title = "Прозрачность меню", 
+    Value = { Min = 0, Max = 1, Default = 0.1 }, 
+    Callback = function(val)
+        pcall(function()
+            if Window.MainFrame then
+                Window.MainFrame.BackgroundTransparency = val
+                for _, v in pairs(Window.MainFrame:GetDescendants()) do
+                    if v:IsA("Frame") or v:IsA("TextButton") or v:IsA("TextLabel") then
+                        if v.BackgroundTransparency then v.BackgroundTransparency = val end
+                    end
+                end
+            end
+        end)
+    end 
+})
+
+SettingsTab:ColorPicker({
+    Title = "Цвет меню",
+    Default = Color3.fromRGB(150, 0, 255),
+    Callback = function(color)
+        pcall(function()
+            if Window.MainFrame then
+                for _, v in pairs(Window.MainFrame:GetDescendants()) do
+                    if v:IsA("TextButton") and v.BackgroundTransparency < 0.5 then
+                        v.BackgroundColor3 = color
+                    end
+                end
+            end
+        end)
+    end
+})
+
+SettingsTab:Button({ Title = "Обновить онлайн", Callback = function()
+    WindUI:Notify({ Title = "Онлайн", Content = "Сейчас в игре: " .. #Players:GetPlayers() .. " игроков", Duration = 3 })
+end })
+
+-- Динамический счетчик в заголовке
+task.spawn(function()
+    while task.wait(5) do
+        pcall(function()
+            Window:SetTitle("NEXUS HUB | Онлайн: " .. #Players:GetPlayers())
+        end)
+    end
+end)
+
+WindUI:Notify({ Title = "NEXUS HUB", Content = "Добавлена Vast Survival! (v4.3)", Duration = 5 })
