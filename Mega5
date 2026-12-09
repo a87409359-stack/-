@@ -1,0 +1,57 @@
+-- ============================================================
+-- NEXUS HUB | MEGA LOADER (v6.0 | NEW LINKS)
+-- ============================================================
+
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+getgenv().WindUI = WindUI 
+
+local Players = game:GetService("Players")
+
+local Window = WindUI:CreateWindow({
+    Title = "NEXUS HUB | MEGA LOADER",
+    Author = "v6.0 | Select Game",
+    Folder = "NexusMain",
+    Theme = "Dark",
+    Size = UDim2.fromOffset(350, 450),
+})
+Window:SetToggleKey(Enum.KeyCode.RightShift)
+
+-- Функция загрузки (с автоскрытием и возвратом при ошибке)
+local function LoadScript(url, name)
+    pcall(function() Window:SetVisible(false) end)
+    WindUI:Notify({ Title = "Загрузка", Content = "Загружаем " .. name .. "...", Duration = 2 })
+    
+    task.spawn(function()
+        local success, err = pcall(function()
+            loadstring(game:HttpGet(url))()
+        end)
+        
+        if not success then
+            pcall(function() Window:SetVisible(true) end)
+            WindUI:Notify({ Title = "Ошибка", Content = "Скрипт " .. name .. " не загрузился.", Duration = 5 })
+            warn("[MEGA LOADER] Ошибка: " .. tostring(err))
+        end
+    end)
+end
+
+-- СПИСОК ИГР (ОБНОВЛЕННЫЕ ССЫЛКИ)
+local Games = {
+    ["Распад"] = "https://raw.githubusercontent.com/a87409359-stack/-/refs/heads/main/PCB2",
+    ["Degrade"] = "https://raw.githubusercontent.com/a87409359-stack/-/refs/heads/main/D3",
+    ["Fust"] = "https://raw.githubusercontent.com/d500200100-tech/my-code/refs/heads/main/FUST1",
+    ["Rusty"] = "https://raw.githubusercontent.com/d500200100-tech/my-code/refs/heads/main/RUSTY1",
+    ["Project Delta"] = "https://raw.githubusercontent.com/d500200100-tech/my-code/refs/heads/main/DELTA2.0",
+    ["Vast Survival"] = "https://raw.githubusercontent.com/a87409359-stack/-/refs/heads/main/VAST"
+}
+
+-- === ВКЛАДКА ГЛАВНАЯ ===
+local MainTab = Window:Tab({ Title = "Главная", Icon = "home" })
+
+MainTab:Button({ Title = "🔥 Распад (RUST)", Callback = function() LoadScript(Games["Распад"], "Распад") end })
+MainTab:Button({ Title = "💀 Degrade", Callback = function() LoadScript(Games["Degrade"], "Degrade") end })
+MainTab:Button({ Title = "⛏️ Fust Survival", Callback = function() LoadScript(Games["Fust"], "Fust") end })
+MainTab:Button({ Title = "🔫 Ржавый (Rusty)", Callback = function() LoadScript(Games["Rusty"], "Rusty") end })
+MainTab:Button({ Title = "🎯 Project Delta", Callback = function() LoadScript(Games["Project Delta"], "Project Delta") end })
+MainTab:Button({ Title = "🌲 Vast Survival (Test)", Callback = function() LoadScript(Games["Vast Survival"], "Vast Survival") end })
+
+WindUI:Notify({ Title = "NEXUS HUB", Content = "Лоадер загружен! (v6.0)", Duration = 5 })
