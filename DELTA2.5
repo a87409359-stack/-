@@ -1,0 +1,258 @@
+-- ============================================================
+-- PROJECT DELTA HACK (v2.5 | WORKING FLOAT BTN x2)
+-- ============================================================
+
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local Config = { Aim = false, AimRadius = 150, AimDistance = 500, AimTargetPart = "Head", WallCheck = true, EspBoxes = false, EspNames = false, EspDistance = 3000, BotAim = false, BotAimRadius = 200, BotAimDistance = 500, BotEspBoxes = false, BotEspNames = false, BotEspDistance = 1000, AlwaysDay = false }
+local CIRCLE_OFFSET_X = 33; local CIRCLE_OFFSET_Y = -55; local CROSSHAIR_COMP = true
+local ESP_OFFSET_X = 32; local ESP_OFFSET_Y = -38; local ESP_SCALE = 1.1; local ESP_HEIGHT_FIX = 2.8
+
+local AimCircle = Drawing.new("Circle")
+AimCircle.Color = Color3.fromRGB(255,100,0); AimCircle.Thickness = 1.5; AimCircle.Filled = false; AimCircle.Visible = false
+local BotAimCircle = Drawing.new("Circle")
+BotAimCircle.Color = Color3.fromRGB(0,255,0); BotAimCircle.Thickness = 1.5; BotAimCircle.Filled = false; BotAimCircle.Visible = false
+
+local AimToggleRef, BotToggleRef = nil, nil
+local isAimOn, isBotAimOn = false, false
+
+-- === ПЛАВАЮЩИЕ КНОПКИ (2 штуки) ===
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AimToggleGui"; ScreenGui.Parent = (gethui and gethui()) or game:GetService("CoreGui"); ScreenGui.ResetOnSpawn = false
+
+local function MakeBtn(text, posY, onClick)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 60, 0, 60); btn.Position = UDim2.new(0, 20, posY, 0)
+    btn.BackgroundColor3 = Color3.fromRGB(20,20,20); btn.TextColor3 = Color3.fromRGB(255,255,255)
+    btn.Font = Enum.Font.GothamBold; btn.TextSize = 12; btn.Text = text .. "\nOFF"
+    btn.Parent = ScreenGui; btn.Active = true; btn.Visible = false
+    local st = Instance.new("UIStroke"); st.Color = Color3.fromRGB(255,255,255); st.Thickness = 1.5; st.Parent = btn
+    local cn = Instance.new("UICorner"); cn.CornerRadius = UDim.new(0, 30); cn.Parent = btn
+    local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+    btn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true; dragStart = input.Position; startPos = btn.Position
+            input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false end end)
+        end
+    end)
+    btn.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if input == dragInput and dragging then
+            local delta = input.Position - dragStart
+            btn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end)
+    btn.MouseButton1Click:Connect(onClick)
+    return btn
+end
+
+local function SyncBtn(btn, baseText, state)
+    if state then btn.TextColor3 = Color3.fromRGB(0,255,0); btn.Text = baseText .. "\nON"
+    else btn.TextColor3 = Color3.fromRGB(255,255,255); btn.Text = baseText .. "\nOFF" end
+end
+
+local AimBtn = MakeBtn("AIM", 0.4, function()
+    isAimOn = not isAimOn; Config.Aim = isAimOn; AimCircle.Visible = isAimOn
+    SyncBtn(AimBtn, "AIM", isAimOn)
+    if AimToggleRef then pcall(function() AimToggleRef:Set(isAimOn) end) end
+end)
+local BotBtn = MakeBtn("BOT", 0.55, function()
+    isBotAimOn = not isBotAimOn; Config.BotAim = isBotAimOn; BotAimCircle.Visible = isBotAimOn
+    SyncBtn(BotBtn, "BOT", isBotAimOn)
+    if BotToggleRef then pcall(function() BotToggleRef:Set(isBotAimOn) end) end
+end)
+
+local function IsVisible(part)
+    if not Config.WallCheck then return true end
+    local myChar = LocalPlayer.Character
+    if not myChar or not part then return false end
+    local rp = RaycastParams.new(); rp.FilterType = Enum.RaycastFilterType.Exclude; rp.FilterDescendantsInstances = {myChar, part.Parent}
+    return workspace:Raycast(Camera.CFrame.Position, part.Position - Camera.CFrame.Position, rp) == nil
+end
+
+local function GetCrosshairPos()
+    local vp = Camera.ViewportSize
+    local x = vp.X / 2 + CIRCLE_OFFSET_X; local y = vp.Y / 2 + CIRCLE_OFFSET_Y
+    if CROSSHAIR_COMP then local inset = GuiService:GetGuiInset(); y = y + (inset.Y / 2) end
+    return Vector2.new(x, y)
+end
+
+local function GetAimPart(char)
+    if not char then return nil end
+    if Config.AimTargetPart == "Head" then return char:FindFirstChild("Head")
+    else return char:FindFirstChild("HumanoidRootPart") end
+end
+
+local function GetClosestTarget(maxFOV, maxDist)
+    local myH = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myH then return nil end
+    local best, bd = nil, math.huge; local c = GetCrosshairPos(); local myPos = myH.Position
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local char = p.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if char and hum and hum.Health > 0 then
+                local h = char:FindFirstChild("HumanoidRootPart")
+                if h then
+                    local d = (h.Position - myPos).Magnitude
+                    if d <= maxDist then
+                        local pos, onS = Camera:WorldToViewportPoint(h.Position)
+                        if onS and pos.Z > 0 then
+                            local mag = (Vector2.new(pos.X, pos.Y) - c).Magnitude
+                            if mag <= maxFOV and mag < bd then
+                                local ap = GetAimPart(char)
+                                if ap and IsVisible(ap) then bd = mag; best = ap end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local BotsCache = {}
+local function RefreshBots()
+    local l = {}
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if o:IsA("Model") and not Players:GetPlayerFromCharacter(o) and not string.find(string.lower(o.Name), "sleeper") then
+            local hum = o:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 and o:FindFirstChild("HumanoidRootPart") then table.insert(l, o) end
+        end
+    end
+    BotsCache = l
+end
+task.spawn(function() RefreshBots(); while task.wait(3) do RefreshBots() end end)
+
+local function GetClosestBot(maxFOV, maxDist)
+    local myH = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myH then return nil end
+    local best, bd = nil, math.huge; local c = GetCrosshairPos(); local myPos = myH.Position
+    for _, bot in ipairs(BotsCache) do
+        if bot and bot.Parent then
+            local h = bot:FindFirstChild("HumanoidRootPart")
+            if h then
+                local d = (h.Position - myPos).Magnitude
+                if d <= maxDist then
+                    local pos, onS = Camera:WorldToViewportPoint(h.Position)
+                    if onS and pos.Z > 0 then
+                        local mag = (Vector2.new(pos.X, pos.Y) - c).Magnitude
+                        if mag <= maxFOV and mag < bd then
+                            local head = bot:FindFirstChild("Head") or h
+                            if IsVisible(head) then bd = mag; best = head end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local Window = WindUI:CreateWindow({ Title = "PROJECT DELTA HACK", Author = "v2.5 | Float Fixed", Folder = "ProjectDelta", Theme = "Dark", Size = UDim2.fromOffset(420, 460) })
+Window:SetToggleKey(Enum.KeyCode.RightShift)
+local MainTab = Window:Tab({ Title = "Игроки", Icon = "crosshair" })
+local BotTab = Window:Tab({ Title = "Боты", Icon = "bot" })
+local WorldTab = Window:Tab({ Title = "Мир", Icon = "world" })
+
+AimToggleRef = MainTab:Toggle({ Title = "Аимбот (Игроки)", Value = false, Callback = function(s)
+    isAimOn = s; Config.Aim = s; AimCircle.Visible = s; SyncBtn(AimBtn, "AIM", s)
+end })
+MainTab:Toggle({ Title = "Плавающая кнопка Аима", Value = false, Callback = function(s) AimBtn.Visible = s end })
+MainTab:Dropdown({ Title = "Куда целиться", Values = { "Head", "HumanoidRootPart" }, Value = "Head", Callback = function(v) Config.AimTargetPart = v end })
+MainTab:Slider({ Title = "FOV (Радиус)", Value = { Min = 10, Max = 800, Default = 150 }, Callback = function(v) Config.AimRadius = v end })
+MainTab:Toggle({ Title = "Проверка стен", Value = true, Callback = function(s) Config.WallCheck = s end })
+MainTab:Toggle({ Title = "Player Boxes (ВХ)", Value = false, Callback = function(s) Config.EspBoxes = s end })
+MainTab:Toggle({ Title = "Name Tags", Value = false, Callback = function(s) Config.EspNames = s end })
+
+BotToggleRef = BotTab:Toggle({ Title = "Аимбот (Боты)", Value = false, Callback = function(s)
+    isBotAimOn = s; Config.BotAim = s; BotAimCircle.Visible = s; SyncBtn(BotBtn, "BOT", s)
+end })
+BotTab:Toggle({ Title = "Плавающая кнопка Бот-Аима", Value = false, Callback = function(s) BotBtn.Visible = s end })
+BotTab:Slider({ Title = "Радиус бот-аима", Value = { Min = 10, Max = 800, Default = 200 }, Callback = function(v) Config.BotAimRadius = v end })
+BotTab:Toggle({ Title = "ESP Боты (Боксы)", Value = false, Callback = function(s) Config.BotEspBoxes = s end })
+BotTab:Toggle({ Title = "ESP Боты (Имена)", Value = false, Callback = function(s) Config.BotEspNames = s end })
+WorldTab:Toggle({ Title = "Вечный День (Без тумана)", Value = false, Callback = function(s) Config.AlwaysDay = s end })
+
+local PlayerESP = {}
+RunService:BindToRenderStep("ProjectDelta_All", Enum.RenderPriority.Camera.Value + 1, function()
+    local screenCenter = GetCrosshairPos()
+    if AimCircle.Visible then AimCircle.Position = screenCenter; AimCircle.Radius = Config.AimRadius end
+    if BotAimCircle.Visible then BotAimCircle.Position = screenCenter; BotAimCircle.Radius = Config.BotAimRadius end
+    if Config.Aim then
+        local t = GetClosestTarget(Config.AimRadius, Config.AimDistance)
+        if t then pcall(function() Camera.CFrame = CFrame.new(Camera.CFrame.Position, t.Position) end) end
+    end
+    if Config.BotAim then
+        local b = GetClosestBot(Config.BotAimRadius, Config.BotAimDistance)
+        if b then pcall(function() Camera.CFrame = CFrame.new(Camera.CFrame.Position, b.Position) end) end
+    end
+    if Config.AlwaysDay then
+        pcall(function()
+            Lighting.ClockTime = 14; Lighting.Brightness = 3; Lighting.GlobalShadows = false
+            Lighting.FogStart = 0; Lighting.FogEnd = 1000000; Lighting.FogColor = Color3.fromRGB(200,200,200)
+            for _, atm in ipairs(Lighting:GetChildren()) do if atm:IsA("Atmosphere") then atm.Density = 0; atm.Haze = 0; atm.Glare = 0; atm.Offset = 0 end end
+        end)
+    end
+    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myHrp then return end
+    local myPos = myHrp.Position
+    for p, _ in pairs(PlayerESP) do
+        if not p.Parent or not p.Character then
+            for _, l in pairs(PlayerESP[p].box) do l:Remove() end
+            PlayerESP[p].text:Remove(); PlayerESP[p] = nil
+        end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character and not PlayerESP[p] then
+            local d = { box = {}, text = Drawing.new("Text") }
+            for i=1,4 do local l = Drawing.new("Line"); l.Color = Color3.fromRGB(255,50,50); l.Thickness = 1.5; table.insert(d.box, l) end
+            d.text.Size = 13; d.text.Center = true; d.text.Outline = true; d.text.Color = Color3.fromRGB(255,255,255)
+            PlayerESP[p] = d
+        end
+    end
+    for p, d in pairs(PlayerESP) do
+        local isR = false
+        pcall(function()
+            if p.Character then
+                local char = p.Character; local head = char:FindFirstChild("Head"); local hrp = char:FindFirstChild("HumanoidRootPart")
+                if head and hrp then
+                    local dist = (hrp.Position - myPos).Magnitude
+                    if dist <= Config.EspDistance then
+                        local tp, on1 = Camera:WorldToViewportPoint(head.Position + Vector3.new(0, 0.5, 0))
+                        local bp, on2 = Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0, ESP_HEIGHT_FIX, 0))
+                        if on1 and on2 and tp.Z > 0 and bp.Z > 0 then
+                            local topY = math.min(tp.Y, bp.Y); local botY = math.max(tp.Y, bp.Y)
+                            local h = math.max(botY - topY, 8) * ESP_SCALE; local midY = (topY + botY) / 2; local midX = tp.X; local w = h * 0.55
+                            local x = midX - w / 2 + ESP_OFFSET_X; local y = midY - h / 2 + ESP_OFFSET_Y
+                            if Config.EspBoxes then
+                                d.box[1].From = Vector2.new(x, y); d.box[1].To = Vector2.new(x+w, y); d.box[1].Visible = true
+                                d.box[2].From = Vector2.new(x+w, y); d.box[2].To = Vector2.new(x+w, y+h); d.box[2].Visible = true
+                                d.box[3].From = Vector2.new(x+w, y+h); d.box[3].To = Vector2.new(x, y+h); d.box[3].Visible = true
+                                d.box[4].From = Vector2.new(x, y+h); d.box[4].To = Vector2.new(x, y); d.box[4].Visible = true
+                            else for _, l in pairs(d.box) do l.Visible = false end end
+                            d.text.Visible = Config.EspNames
+                            if Config.EspNames then
+                                d.text.Text = p.Name .. " [" .. math.floor(dist) .. "m]"
+                                d.text.Position = Vector2.new(midX + ESP_OFFSET_X, y - 16)
+                            end
+                            isR = true
+                        end
+                    end
+                end
+            end
+        end)
+        if not isR then for _, l in pairs(d.box) do l.Visible = false end; d.text.Visible = false end
+    end
+end)
+
+WindUI:Notify({ Title = "PROJECT DELTA v2.5", Content = "Плавающие кнопки работают!", Duration = 5 })
