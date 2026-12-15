@@ -1,0 +1,214 @@
+-- ============================================================
+-- NEXUS HUB | FUST SURVIVAL (v4.2 | WORKING FLOAT BTN)
+-- ============================================================
+
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local COLOR_MAIN = Color3.fromRGB(230, 230, 230)
+local Config = { Aim = false, AimRadius = 120, AimDistance = 500, WallCheck = true, EspBoxes = false, EspNames = false, EspDist = false, EspHP = false, EspTracers = false, EspDistance = 1500, LootEsp = false, LootDistance = 500, SpeedEnabled = false, SpeedValue = 30, AlwaysDay = false }
+local CIRCLE_OFFSET_X = 33; local CIRCLE_OFFSET_Y = -55; local CROSSHAIR_COMP = true
+local ESP_OFFSET_X = 32; local ESP_OFFSET_Y = -38; local ESP_SCALE = 1.1; local ESP_HEIGHT_FIX = 2.8
+
+local CurrentTarget = nil
+local AimToggleRef = nil
+local isAimOn = false
+local AimCircle = Drawing.new("Circle")
+AimCircle.Color = COLOR_MAIN; AimCircle.Thickness = 1.5; AimCircle.Filled = false; AimCircle.Visible = false
+
+-- === РАБОЧАЯ ПЛАВАЮЩАЯ КНОПКА ===
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "AimToggleGui"
+ScreenGui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+ScreenGui.ResetOnSpawn = false
+local AimBtn = Instance.new("TextButton")
+AimBtn.Size = UDim2.new(0, 60, 0, 60); AimBtn.Position = UDim2.new(0, 20, 0.5, 0)
+AimBtn.BackgroundColor3 = Color3.fromRGB(20,20,20); AimBtn.TextColor3 = Color3.fromRGB(255,255,255)
+AimBtn.Font = Enum.Font.GothamBold; AimBtn.TextSize = 14; AimBtn.Text = "AIM\nOFF"
+AimBtn.Parent = ScreenGui; AimBtn.Active = true; AimBtn.Visible = false
+local UIStroke = Instance.new("UIStroke"); UIStroke.Color = Color3.fromRGB(255,255,255); UIStroke.Thickness = 1.5; UIStroke.Parent = AimBtn
+local UICorner = Instance.new("UICorner"); UICorner.CornerRadius = UDim.new(0, 30); UICorner.Parent = AimBtn
+local dragging = false; local dragInput, dragStart, startPos
+AimBtn.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true; dragStart = input.Position; startPos = AimBtn.Position
+        input.Changed:Connect(function() if input.UserInputState == Enum.UserInputState.End then dragging = false end end)
+    end
+end)
+AimBtn.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then dragInput = input end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        AimBtn.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+local function SyncAimVisual(state)
+    isAimOn = state; Config.Aim = state; AimCircle.Visible = state
+    if state then AimBtn.TextColor3 = Color3.fromRGB(0,255,0); AimBtn.Text = "AIM\nON"
+    else AimBtn.TextColor3 = Color3.fromRGB(255,255,255); AimBtn.Text = "AIM\nOFF" end
+    if AimToggleRef then pcall(function() AimToggleRef:Set(state) end) end
+end
+AimBtn.MouseButton1Click:Connect(function() SyncAimVisual(not isAimOn) end)
+
+local function IsVisible(part)
+    if not Config.WallCheck then return true end
+    local myChar = LocalPlayer.Character
+    if not myChar or not part then return false end
+    local rp = RaycastParams.new(); rp.FilterType = Enum.RaycastFilterType.Exclude; rp.FilterDescendantsInstances = {myChar, part.Parent}
+    return workspace:Raycast(Camera.CFrame.Position, part.Position - Camera.CFrame.Position, rp) == nil
+end
+
+local function GetCrosshairPos()
+    local vp = Camera.ViewportSize
+    local x = vp.X / 2 + CIRCLE_OFFSET_X; local y = vp.Y / 2 + CIRCLE_OFFSET_Y
+    if CROSSHAIR_COMP then local inset = GuiService:GetGuiInset(); y = y + (inset.Y / 2) end
+    return Vector2.new(x, y)
+end
+
+local function GetHealthData(char)
+    if not char then return 100, 100 end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if hum then return hum.Health, hum.MaxHealth end
+    return 100, 100
+end
+
+local function GetClosestTarget(maxFOV, maxDist)
+    local myH = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myH then return nil end
+    if CurrentTarget and CurrentTarget.Parent then
+        local char = CurrentTarget.Parent; local hp = GetHealthData(char)
+        if hp > 0 and (CurrentTarget.Position - myH.Position).Magnitude <= maxDist and IsVisible(CurrentTarget) then return CurrentTarget end
+    end
+    local best, bd = nil, math.huge; local c = GetCrosshairPos(); local myPos = myH.Position
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character then
+            local char = p.Character; local h = char:FindFirstChild("HumanoidRootPart"); local head = char:FindFirstChild("Head")
+            if h and head then
+                local d = (h.Position - myPos).Magnitude
+                if d <= maxDist then
+                    local pos, onS = Camera:WorldToViewportPoint(head.Position)
+                    if onS and pos.Z > 0 then
+                        local mag = (Vector2.new(pos.X, pos.Y) - c).Magnitude
+                        if mag <= maxFOV and mag < bd then
+                            local hp = GetHealthData(char)
+                            if hp > 0 and IsVisible(head) then bd = mag; best = head end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+local Window = WindUI:CreateWindow({ Title = "NEXUS | FUST SURVIVAL", Author = "v4.2 | Float Fixed", Folder = "NexusFust", Theme = "Dark", Size = UDim2.fromOffset(420, 460) })
+Window:SetToggleKey(Enum.KeyCode.RightShift)
+local CombatTab = Window:Tab({ Title = "Combat", Icon = "crosshair" })
+local VisualsTab = Window:Tab({ Title = "Visuals", Icon = "eye" })
+local MiscTab = Window:Tab({ Title = "Misc", Icon = "settings" })
+
+AimToggleRef = CombatTab:Toggle({ Title = "Аимбот", Value = false, Callback = function(s) SyncAimVisual(s) end })
+CombatTab:Toggle({ Title = "Плавающая кнопка Аима", Value = false, Callback = function(s) AimBtn.Visible = s end })
+CombatTab:Slider({ Title = "Радиус Аима", Value = { Min = 10, Max = 500, Default = 120 }, Callback = function(v) Config.AimRadius = v end })
+CombatTab:Slider({ Title = "Дальность (До 500)", Value = { Min = 50, Max = 500, Default = 500 }, Callback = function(v) Config.AimDistance = v end })
+CombatTab:Toggle({ Title = "Проверка стен", Value = true, Callback = function(s) Config.WallCheck = s end })
+VisualsTab:Slider({ Title = "Дистанция Игроков", Value = { Min = 100, Max = 2000, Default = 1500 }, Callback = function(v) Config.EspDistance = v end })
+VisualsTab:Toggle({ Title = "ESP Боксы", Value = false, Callback = function(s) Config.EspBoxes = s end })
+VisualsTab:Toggle({ Title = "ESP Ники", Value = false, Callback = function(s) Config.EspNames = s end })
+VisualsTab:Toggle({ Title = "ESP Дистанция", Value = false, Callback = function(s) Config.EspDist = s end })
+VisualsTab:Toggle({ Title = "ESP HP", Value = false, Callback = function(s) Config.EspHP = s end })
+VisualsTab:Toggle({ Title = "ESP Трейсеры", Value = false, Callback = function(s) Config.EspTracers = s end })
+VisualsTab:Toggle({ Title = "ESP Лут", Value = false, Callback = function(s) Config.LootEsp = s end })
+MiscTab:Toggle({ Title = "Спидхак", Value = false, Callback = function(s) Config.SpeedEnabled = s end })
+MiscTab:Slider({ Title = "Скорость", Value = { Min = 16, Max = 30, Default = 30 }, Callback = function(v) Config.SpeedValue = v end })
+MiscTab:Toggle({ Title = "Вечный День", Value = false, Callback = function(s) Config.AlwaysDay = s end })
+
+RunService.RenderStepped:Connect(function()
+    local char = LocalPlayer.Character; local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum then if Config.SpeedEnabled then hum.WalkSpeed = math.clamp(Config.SpeedValue, 16, 30) else hum.WalkSpeed = 16 end end
+    if Config.AlwaysDay then pcall(function() Lighting.ClockTime = 14; Lighting.Brightness = 3; Lighting.GlobalShadows = false; Lighting.FogStart = 0; Lighting.FogEnd = 1000000 end) end
+end)
+
+local PlayerESP = {}
+RunService:BindToRenderStep("NexusFust_All", Enum.RenderPriority.Camera.Value + 1, function()
+    if Config.Aim then
+        AimCircle.Visible = true; AimCircle.Position = GetCrosshairPos(); AimCircle.Radius = Config.AimRadius
+        local t = GetClosestTarget(Config.AimRadius, Config.AimDistance)
+        if t then CurrentTarget = t; pcall(function() Camera.CFrame = CFrame.new(Camera.CFrame.Position, t.Position) end)
+        else CurrentTarget = nil end
+    else AimCircle.Visible = false end
+
+    local myHrp = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myHrp then return end
+    local myPos = myHrp.Position; local screenBottom = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+
+    for p, d in pairs(PlayerESP) do
+        if not p.Parent or not p.Character then
+            for _, l in pairs(d.box) do l:Remove() end
+            d.text:Remove(); d.hpBg:Remove(); d.hpBar:Remove(); d.tracer:Remove(); PlayerESP[p] = nil
+        end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer and p.Character and not PlayerESP[p] then
+            local d = { box = {}, text = Drawing.new("Text"), hpBg = Drawing.new("Line"), hpBar = Drawing.new("Line"), tracer = Drawing.new("Line") }
+            for i=1,4 do local l = Drawing.new("Line"); l.Thickness = 1.5; table.insert(d.box, l) end
+            d.text.Size = 13; d.text.Center = true; d.text.Outline = true
+            d.hpBg.Thickness = 2; d.hpBg.Color = Color3.fromRGB(0,0,0)
+            d.hpBar.Thickness = 2; d.tracer.Thickness = 1.5
+            PlayerESP[p] = d
+        end
+    end
+    for p, d in pairs(PlayerESP) do
+        local isR = false
+        pcall(function()
+            if p.Character then
+                local char = p.Character; local hrp = char:FindFirstChild("HumanoidRootPart"); local head = char:FindFirstChild("Head"); local hum = char:FindFirstChildOfClass("Humanoid")
+                if hrp and head and hum and hum.Health > 0 then
+                    local dist = (hrp.Position - myPos).Magnitude
+                    if dist <= Config.EspDistance then
+                        local headPos = head.Position + Vector3.new(0, head.Size.Y / 2, 0); local legPos = hrp.Position - Vector3.new(0, ESP_HEIGHT_FIX, 0)
+                        local hs, on1 = Camera:WorldToViewportPoint(headPos); local ls, on2 = Camera:WorldToViewportPoint(legPos)
+                        if on1 and on2 and hs.Z > 0 and ls.Z > 0 then
+                            local topY = math.min(hs.Y, ls.Y); local botY = math.max(hs.Y, ls.Y)
+                            local h = math.max(botY - topY, 8) * ESP_SCALE; local midY = (topY + botY) / 2; local midX = hs.X; local w = h * 0.55
+                            local x = midX - w / 2 + ESP_OFFSET_X; local y = midY - h / 2 + ESP_OFFSET_Y
+                            if Config.EspBoxes then
+                                d.box[1].From = Vector2.new(x, y); d.box[1].To = Vector2.new(x+w, y); d.box[1].Visible = true
+                                d.box[2].From = Vector2.new(x+w, y); d.box[2].To = Vector2.new(x+w, y+h); d.box[2].Visible = true
+                                d.box[3].From = Vector2.new(x+w, y+h); d.box[3].To = Vector2.new(x, y+h); d.box[3].Visible = true
+                                d.box[4].From = Vector2.new(x, y+h); d.box[4].To = Vector2.new(x, y); d.box[4].Visible = true
+                            else for _, l in pairs(d.box) do l.Visible = false end end
+                            d.text.Visible = (Config.EspNames or Config.EspDist)
+                            if d.text.Visible then
+                                local name = Config.EspNames and p.Name or ""; local distTxt = Config.EspDist and (" [" .. math.floor(dist) .. "m]") or ""
+                                d.text.Text = name .. distTxt; d.text.Position = Vector2.new(midX + ESP_OFFSET_X, y - 16)
+                            end
+                            if Config.EspHP then
+                                local hpPct = hum.Health / hum.MaxHealth
+                                d.hpBg.From = Vector2.new(x - 4, y); d.hpBg.To = Vector2.new(x - 4, y + h); d.hpBg.Visible = true
+                                d.hpBar.From = Vector2.new(x - 4, y + h - (h * hpPct)); d.hpBar.To = Vector2.new(x - 4, y + h)
+                                d.hpBar.Color = Color3.fromHSV(hpPct * 0.3, 1, 1); d.hpBar.Visible = true
+                            else d.hpBg.Visible = false; d.hpBar.Visible = false end
+                            if Config.EspTracers then
+                                d.tracer.From = screenBottom; d.tracer.To = Vector2.new(midX + ESP_OFFSET_X, y + h)
+                                d.tracer.Color = COLOR_MAIN; d.tracer.Visible = true
+                            else d.tracer.Visible = false end
+                            isR = true
+                        end
+                    end
+                end
+            end
+        end)
+        if not isR then for _, l in pairs(d.box) do l.Visible = false end; d.text.Visible = false; d.hpBg.Visible = false; d.hpBar.Visible = false; d.tracer.Visible = false end
+    end
+end)
+
+WindUI:Notify({ Title = "FUST v4.2", Content = "Плавающая кнопка работает!", Duration = 5 })
