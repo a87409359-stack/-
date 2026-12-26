@@ -1,0 +1,225 @@
+-- ============================================================
+-- KIXDEV HUB | NEXUS RUST [PC] (v44.0 | PC BINDS + LOCK-ON)
+-- ============================================================
+
+local WindUI = loadstring(game:HttpGet("https://raw.githubusercontent.com/Footagesus/WindUI/main/dist/main.lua"))()
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local GuiService = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local COLOR_MAIN = Color3.fromRGB(230, 230, 230)
+local COLOR_BOT = Color3.fromRGB(255, 60, 60)
+
+local Config = {
+    Aim = false, AimRadius = 110, AimDistance = 300, WallCheck = true, AimTargetPart = "Head",
+    BotAim = false, BotAimRadius = 200, BotAimDistance = 500,
+    BotEspBoxes = false, BotEspNames = false, BotEspHP = false, BotEspDistance = 1000,
+    EspBoxes = false, EspNames = false, EspDist = false, EspHP = false, EspTracers = false, EspDistance = 1600,
+    LootEsp = false, LootDistance = 150, AlwaysDay = false
+}
+local CIRCLE_OFFSET_X = 33; local CIRCLE_OFFSET_Y = -55; local CROSSHAIR_COMP = true
+local ESP_OFFSET_X = 32; local ESP_OFFSET_Y = -38; local ESP_SCALE = 1.1; local ESP_HEIGHT_FIX = 2.8
+
+local AimCircle = Drawing.new("Circle")
+AimCircle.Color = COLOR_MAIN; AimCircle.Thickness = 1.5; AimCircle.Filled = false; AimCircle.Visible = false
+local BotAimCircle = Drawing.new("Circle")
+BotAimCircle.Color = COLOR_BOT; BotAimCircle.Thickness = 1.5; BotAimCircle.Filled = false; BotAimCircle.Visible = false
+
+local AimToggleRef, BotToggleRef = nil, nil
+local isAimOn, isBotAimOn = false, false
+local LockedTarget = nil
+local LockedBot = nil
+
+local BindAim = Enum.KeyCode.F
+local BindBot = Enum.KeyCode.G
+local BindBoxes = Enum.KeyCode.H
+local BindNames = Enum.KeyCode.J
+local BindDay = Enum.KeyCode.K
+local BindStep = 0
+
+local function SyncAimBtn(state)
+    isAimOn = state; Config.Aim = state; AimCircle.Visible = state
+    if not state then LockedTarget = nil end
+    if AimToggleRef then pcall(function() AimToggleRef:Set(state) end) end
+end
+local function SyncBotBtn(state)
+    isBotAimOn = state; Config.BotAim = state; BotAimCircle.Visible = state
+    if not state then LockedBot = nil end
+    if BotToggleRef then pcall(function() BotToggleRef:Set(state) end) end
+end
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
+    if BindStep > 0 then
+        if BindStep == 1 then BindAim = input.KeyCode; WindUI:Notify({ Title = "Бинд", Content = "Аим: "..input.KeyCode.Name, Duration = 2 })
+        elseif BindStep == 2 then BindBot = input.KeyCode; WindUI:Notify({ Title = "Бинд", Content = "Бот-аим: "..input.KeyCode.Name, Duration = 2 })
+        elseif BindStep == 3 then BindBoxes = input.KeyCode; WindUI:Notify({ Title = "Бинд", Content = "Боксы: "..input.KeyCode.Name, Duration = 2 })
+        elseif BindStep == 4 then BindNames = input.KeyCode; WindUI:Notify({ Title = "Бинд", Content = "Ники: "..input.KeyCode.Name, Duration = 2 })
+        elseif BindStep == 5 then BindDay = input.KeyCode; WindUI:Notify({ Title = "Бинд", Content = "Вечный день: "..input.KeyCode.Name, Duration = 2 }) end
+        BindStep = BindStep + 1
+        if BindStep > 5 then BindStep = 0 end
+        return
+    end
+    if input.KeyCode == BindAim then SyncAimBtn(not isAimOn)
+    elseif input.KeyCode == BindBot then SyncBotBtn(not isBotAimOn)
+    elseif input.KeyCode == BindBoxes then Config.EspBoxes = not Config.EspBoxes
+    elseif input.KeyCode == BindNames then Config.EspNames = not Config.EspNames
+    elseif input.KeyCode == BindDay then Config.AlwaysDay = not Config.AlwaysDay end
+end)
+
+local function IsVisible(part)
+    if not Config.WallCheck then return true end
+    local myChar = LocalPlayer.Character
+    if not myChar or not part then return false end
+    local rp = RaycastParams.new(); rp.FilterType = Enum.RaycastFilterType.Exclude; rp.FilterDescendantsInstances = {myChar, part.Parent}
+    return workspace:Raycast(Camera.CFrame.Position, part.Position - Camera.CFrame.Position, rp) == nil
+end
+local function GetCrosshairPos()
+    local vp = Camera.ViewportSize
+    local x = vp.X / 2 + CIRCLE_OFFSET_X; local y = vp.Y / 2 + CIRCLE_OFFSET_Y
+    if CROSSHAIR_COMP then local inset = GuiService:GetGuiInset(); y = y + (inset.Y / 2) end
+    return Vector2.new(x, y)
+end
+local function GetAimPart(char)
+    if not char then return nil end
+    local m = Config.AimTargetPart
+    if m == "Head" then return char:FindFirstChild("Head")
+    elseif m == "Torso" then return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+    else return char:FindFirstChild("HumanoidRootPart") end
+end
+local function GetClosestTarget(maxFOV, maxDist)
+    maxDist = maxDist or Config.EspDistance
+    local myH = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myH then return nil end
+    local center = GetCrosshairPos()
+    if LockedTarget and LockedTarget.Parent then
+        local char = LockedTarget.Parent
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        local alive = hum and hum.Health > 0
+        local visible = (not Config.WallCheck) or IsVisible(LockedTarget)
+        if alive and hrp and visible then
+            local d = (hrp.Position - myH.Position).Magnitude
+            if d <= maxDist * 1.5 then return LockedTarget end
+        end
+        LockedTarget = nil
+    end
+    local best, bd = nil, math.huge
+    local myPos = myH.Position
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= LocalPlayer then
+            local char = p.Character
+            if char then
+                local h = char:FindFirstChild("HumanoidRootPart"); local hum = char:FindFirstChildOfClass("Humanoid"); local ap = GetAimPart(char)
+                if h and hum and hum.Health > 0 and ap then
+                    local d = (h.Position - myPos).Magnitude
+                    if d <= maxDist then
+                        local pos, onS = Camera:WorldToViewportPoint(h.Position)
+                        if onS and pos.Z > 0 then
+                            local mag = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+                            if mag <= maxFOV and mag < bd and ((not Config.WallCheck) or IsVisible(ap)) then bd = mag; best = ap end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    LockedTarget = best; return best
+end
+
+local BotsCache = {}
+local function RefreshBots()
+    local l = {}
+    for _, o in ipairs(workspace:GetDescendants()) do
+        if o:IsA("Model") and not Players:GetPlayerFromCharacter(o) and not string.find(string.lower(o.Name), "sleeper") then
+            local hum = o:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health > 0 and o:FindFirstChild("HumanoidRootPart") then table.insert(l, o) end
+        end
+    end
+    BotsCache = l
+end
+task.spawn(function() RefreshBots(); while task.wait(3) do RefreshBots() end end)
+
+local function GetClosestBot(maxFOV, maxDist)
+    local myH = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+    if not myH then return nil end
+    if #BotsCache == 0 then return nil end
+    local center = GetCrosshairPos()
+    if LockedBot and LockedBot.Parent then
+        local hum = LockedBot.Parent:FindFirstChildOfClass("Humanoid")
+        local hrp = LockedBot.Parent:FindFirstChild("HumanoidRootPart")
+        local alive = hum and hum.Health > 0
+        local visible = (not Config.WallCheck) or IsVisible(LockedBot)
+        if alive and hrp and visible then
+            local d = (hrp.Position - myH.Position).Magnitude
+            if d <= maxDist * 1.5 then return LockedBot end
+        end
+        LockedBot = nil
+    end
+    local best, bd = nil, math.huge
+    local myPos = myH.Position
+    for _, bot in ipairs(BotsCache) do
+        if bot and bot.Parent then
+            local h = bot:FindFirstChild("HumanoidRootPart"); local head = bot:FindFirstChild("Head") or h; local hum = bot:FindFirstChildOfClass("Humanoid")
+            if h and head and hum and hum.Health > 0 then
+                local d = (h.Position - myPos).Magnitude
+                if d <= maxDist then
+                    local pos, onS = Camera:WorldToViewportPoint(head.Position)
+                    if onS and pos.Z > 0 then
+                        local mag = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+                        if mag <= maxFOV and mag < bd and visible then bd = mag; best = head end
+                    end
+                end
+            end
+        end
+    end
+    LockedBot = best; return best
+end
+
+local Window = WindUI:CreateWindow({
+    Title = "KIXDEV HUB | NEXUS RUST [PC]", Author = "v44.0 | PC Binds",
+    Folder = "KixdevHub", Icon = "solar:folder-2-bold-duotone", Theme = "Dark",
+    Size = UDim2.fromOffset(560, 480), Topbar = { Height = 44, ButtonsType = "Mac" }
+})
+Window:SetToggleKey(Enum.KeyCode.RightShift)
+local CombatTab = Window:Tab({ Title = "Combat", Icon = "crosshair" })
+local BotsTab = Window:Tab({ Title = "Bots", Icon = "bot" })
+local VisualsTab = Window:Tab({ Title = "Visuals", Icon = "eye" })
+local WorldTab = Window:Tab({ Title = "World", Icon = "world" })
+
+AimToggleRef = CombatTab:Toggle({ Title = "Жесткий Аимбот", Value = false, Callback = function(s) SyncAimBtn(s) end })
+CombatTab:Button({ Title = "Настроить бинды (5 клавиш)", Callback = function()
+    BindStep = 1
+    WindUI:Notify({ Title = "Бинды", Content = "Нажми клавишу для АИМА...", Duration = 4 })
+end })
+CombatTab:Button({ Title = "Показать текущие бинды", Callback = function()
+    WindUI:Notify({ Title = "Бинды", Content = "AIM: "..BindAim.Name.." | BOT: "..BindBot.Name.." | BOX: "..BindBoxes.Name.." | NAMES: "..BindNames.Name.." | DAY: "..BindDay.Name, Duration = 5 })
+end })
+CombatTab:Dropdown({ Title = "Куда целиться", Values = { "Head", "Torso", "HumanoidRootPart" }, Value = "Head", Callback = function(v) Config.AimTargetPart = v; LockedTarget = nil end })
+CombatTab:Slider({ Title = "Радиус Аима (FOV)", Value = { Min = 10, Max = 800, Default = 110 }, Callback = function(v) Config.AimRadius = v end })
+CombatTab:Slider({ Title = "Дальность Аима", Value = { Min = 50, Max = 5000, Default = 300 }, Callback = function(v) Config.AimDistance = v end })
+CombatTab:Toggle({ Title = "Проверка стен", Value = true, Callback = function(s) Config.WallCheck = s end })
+
+BotToggleRef = BotsTab:Toggle({ Title = "BOT AIMBOT", Value = false, Callback = function(s) SyncBotBtn(s) end })
+BotsTab:Slider({ Title = "Радиус Бот Аима", Value = { Min = 10, Max = 800, Default = 200 }, Callback = function(v) Config.BotAimRadius = v end })
+BotsTab:Toggle({ Title = "Боксы", Value = false, Callback = function(s) Config.BotEspBoxes = s end })
+BotsTab:Toggle({ Title = "Имена", Value = false, Callback = function(s) Config.BotEspNames = s end })
+BotsTab:Toggle({ Title = "HP", Value = false, Callback = function(s) Config.BotEspHP = s end })
+
+VisualsTab:Slider({ Title = "Макс. Дистанция ESP (до 3000)", Value = { Min = 100, Max = 3000, Default = 1600 }, Callback = function(v) Config.EspDistance = v end })
+VisualsTab:Toggle({ Title = "Player Boxes", Value = false, Callback = function(s) Config.EspBoxes = s end })
+VisualsTab:Toggle({ Title = "Name Tags", Value = false, Callback = function(s) Config.EspNames = s end })
+VisualsTab:Toggle({ Title = "Distance Info", Value = false, Callback = function(s) Config.EspDist = s end })
+VisualsTab:Toggle({ Title = "Health Bar", Value = false, Callback = function(s) Config.EspHP = s end })
+VisualsTab:Toggle({ Title = "Tracers (от прицела)", Value = false, Callback = function(s) Config.EspTracers = s end })
+VisualsTab:Toggle({ Title = "ESP Ящики/Шкафы", Value = false, Callback = function(s) Config.LootEsp = s end })
+VisualsTab:Slider({ Title = "Дистанция Лута", Value = { Min = 50, Max = 500, Default = 150 }, Callback = function(v) Config.LootDistance = v end })
+WorldTab:Toggle({ Title = "Вечный День", Value = false, Callback = function(s) Config.AlwaysDay = s end })
+
+local PlayerESP = {}
+RunService:BindToRenderStep("NexusRust_All", Enum.RenderPriority.Camera.Value + 
